@@ -3,6 +3,7 @@
 #include <assert.h>
 #include <err.h>
 #include <getopt.h>
+#include <gio/gio.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,6 +20,8 @@
 
 static bdaddr_t remote = {0};    /* Address of the remote side */
 static int dflag = 0;            /* -d was specified (no daemon) */
+static char const *osd_label;
+static GDBusConnection *osd_bus;
 static int pflag = 0;            /* -p was specfied (use playerctl) */
 
 static void
@@ -32,7 +35,7 @@ version(void)
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: %s [-d] [-p] -h address\n", getprogname());
+	fprintf(stderr, "usage: %s [-d] [-o label] [-p] -h address\n", getprogname());
 	version();
 }
 
@@ -69,11 +72,12 @@ parseflags(int *argc, char ***argv)
 	struct option options[] = {
 		{ "host", required_argument, NULL, 'h' },
 		{ "no-daemon", no_argument, NULL, 'd' },
+		{ "plasma-osd", required_argument, NULL, 'o' },
 		{ "version", no_argument, NULL, 'v' },
 		{0},
 	};
 
-	while ((ch = getopt_long(*argc, *argv, "+dph:v", options, NULL)) != -1) {
+	while ((ch = getopt_long(*argc, *argv, "+do:ph:v", options, NULL)) != -1) {
 		switch (ch) {
 		case 'h': {
 			/* try as raw address first */
@@ -90,6 +94,11 @@ parseflags(int *argc, char ***argv)
 		} break;
 		case 'd': {
 			dflag = 1;
+		} break;
+		case 'o': {
+			if (!*optarg || !g_utf8_validate(optarg, -1, NULL))
+				errx(1, "-o requires a non-empty UTF-8 label");
+			osd_label = optarg;
 		} break;
 		case 'p': {
 			pflag = 1;
@@ -488,25 +497,38 @@ handle_stable_response(struct ctx *ctx, uint8_t const *buffer, size_t const buff
 }
 
 static void
-handle_change_notification(struct ctx *ctx, uint8_t const *buffer, size_t const buffer_size)
+handle_notification(struct ctx *ctx, uint8_t const *buffer, size_t const buffer_size)
 {
 	struct avctp_header *ctp_hdr = (struct avctp_header *)(buffer);
 	struct avrcp_header *rcp_hdr = (struct avrcp_header *)(ctp_hdr + 1);
 	struct avrcp_event *evt = (struct avrcp_event *)(rcp_hdr + 1);
 
-	switch (evt->event_id) {
-	case AVRCP_EVENT_VOLUME_CHANGED: {
-		uint8_t vol = evt->params[0] & 0x7F; /* RFA bit masked off */
-		double perc = ((double)(vol) / (double)(0x7F)) * 100.0;
-		syslog(LOG_INFO, "Volume changed to %lf%%", perc);
+	if (buffer_size < sizeof(*ctp_hdr) + sizeof(*rcp_hdr) + sizeof(*evt) ||
+	    rcp_hdr->opcode != AVRCP_OPCODE_VENDOR ||
+	    rcp_hdr->pdu_id != AVRCP_PDUID_REGISTERNOTIFICATION ||
+	    be16toh(rcp_hdr->param_len) != sizeof(*evt) ||
+	    evt->event_id != AVRCP_EVENT_VOLUME_CHANGED)
+		return;
 
-		/* re-register the event */
-		register_notifications(ctx, evt->event_id);
-	} break;
-	default:
-		btwarnx("Unhandled change event");
-		break;
+	uint8_t vol = evt->params[0] & 0x7F; /* RFA bit masked off */
+	int percent = (vol * 100 + 63) / 127;
+
+	if (rcp_hdr->ctype == AVRCP_CTYPE_INTERIM) {
+		/* The initial level is a baseline, not a user action. */
+		ctx->volume_percent = percent;
+		return;
 	}
+
+	syslog(LOG_INFO, "Volume changed to %lf%%", vol * 100.0 / 127.0);
+	register_notifications(ctx, evt->event_id);
+
+	if (osd_bus && percent != ctx->volume_percent)
+		g_dbus_connection_call(osd_bus, "org.kde.plasmashell",
+		    "/org/kde/osdService", "org.kde.osdService",
+		    "mediaPlayerVolumeChanged",
+		    g_variant_new("(iss)", percent, osd_label, "audio-headphones"),
+		    NULL, G_DBUS_CALL_FLAGS_NO_AUTO_START, -1, NULL, NULL, NULL);
+	ctx->volume_percent = percent;
 }
 
 static void
@@ -519,8 +541,9 @@ handle_response(struct ctx *ctx, uint8_t const *buffer, size_t const buffer_size
 		handle_stable_response(ctx, buffer, buffer_size);
 	else if (rcp_hdr->ctype == AVRCP_CTYPE_NOTIFY)
 		btwarnx("NOTIFY response unhandled");
-	else if (rcp_hdr->ctype == AVRCP_CTYPE_CHANGED)
-		handle_change_notification(ctx, buffer, buffer_size);
+	else if (rcp_hdr->ctype == AVRCP_CTYPE_CHANGED ||
+	         rcp_hdr->ctype == AVRCP_CTYPE_INTERIM)
+		handle_notification(ctx, buffer, buffer_size);
 }
 
 static gboolean
@@ -575,6 +598,7 @@ query_capabilities(struct ctx *ctx)
 	rcp_hdr->packet_type = 0; /* single unfragmented */
 	rcp_hdr->param_len = htobe16(sizeof(*caps));
 
+	ctx->volume_percent = -1;
 	*caps = 0x03; /* events supported */
 
 	ssize_t n = send(ctx->fd, buffer, packet_len, 0);
@@ -646,7 +670,15 @@ main(int argc, char *argv[])
 	if (pflag)
 		playerctl_init(&ctx);
 
+	if (osd_label) {
+		if (g_getenv("DBUS_SESSION_BUS_ADDRESS"))
+			osd_bus = g_bus_get_sync(G_BUS_TYPE_SESSION, NULL, NULL);
+		if (!osd_bus)
+			btwarnx("No session bus for Plasma volume display");
+	}
+
 	loop(&ctx);
+	g_clear_object(&osd_bus);
 
 	return 0;
 }

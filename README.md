@@ -12,8 +12,11 @@ Run make, darnit.
 ## Usage
 
 ```console
-$ ./btavctpd [-d] [-p] -h <bthostname>
+$ ./btavctpd [-d] [-o label] [-p] -h <bthostname>
 ```
+
+On KDE Plasma, add `-o "Headphones"` to display the volume reported by
+the remote device. This leaves the computer's mixer unchanged.
 
 Also, there's a manual page that you can read:
 

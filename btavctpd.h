@@ -8,6 +8,7 @@
 
 struct ctx {
 	int fd; /* l2cap socket */
+	int volume_percent; /* -1 until the peer reports a volume */
 
 	uint32_t event_mask; /* registered events by the peer */
 	uint8_t status_tid; /* status event transaction id */

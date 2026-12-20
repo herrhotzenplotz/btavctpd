@@ -7,6 +7,7 @@
 .Sh SYNOPSIS
 .Nm
 .Op Fl d
+.Op Fl o Ar label
 .Op Fl p
 .Fl h Ar bthostname
 .Sh DESCRIPTION
@@ -33,6 +34,12 @@ In the latter case the daemon must be launched from within an X11 session.
 .Bl -tag -width indent
 .It Fl d , -no-daemon
 Do not daemonise and don't detach from the controlling terminal.
+.It Fl o Ar label , Fl -plasma-osd Ar label
+Show remote volume changes on the KDE Plasma on-screen display
+with the supplied device label.
+This requires a session bus and a device that reports its volume via AVRCP.
+The initial value is silent.
+This option leaves the local mixer unchanged.
 .It Fl p
 Use libplayerctl to control the local media player.
 .It Fl h , -hostname Ar bthostname

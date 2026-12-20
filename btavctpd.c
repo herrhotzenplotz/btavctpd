@@ -20,6 +20,7 @@
 static bdaddr_t remote = {0};    /* Address of the remote side */
 static int dflag = 0;            /* -d was specified (no daemon) */
 static int pflag = 0;            /* -p was specfied (use playerctl) */
+static int tflag = 0;            /* -t was specified (toggle playback) */
 
 static void
 version(void)
@@ -32,7 +33,7 @@ version(void)
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: %s [-d] [-p] -h address\n", getprogname());
+	fprintf(stderr, "usage: %s [-d] [-p] [-t] -h address\n", getprogname());
 	version();
 }
 
@@ -69,11 +70,12 @@ parseflags(int *argc, char ***argv)
 	struct option options[] = {
 		{ "host", required_argument, NULL, 'h' },
 		{ "no-daemon", no_argument, NULL, 'd' },
+		{ "toggle", no_argument, NULL, 't' },
 		{ "version", no_argument, NULL, 'v' },
 		{0},
 	};
 
-	while ((ch = getopt_long(*argc, *argv, "+dph:v", options, NULL)) != -1) {
+	while ((ch = getopt_long(*argc, *argv, "+dpth:v", options, NULL)) != -1) {
 		switch (ch) {
 		case 'h': {
 			/* try as raw address first */
@@ -94,6 +96,9 @@ parseflags(int *argc, char ***argv)
 		case 'p': {
 			pflag = 1;
 		} break;
+		case 't': {
+			tflag = 1;
+		} break;
 		case 'v': {
 			version();
 			exit(0);
@@ -104,6 +109,9 @@ parseflags(int *argc, char ***argv)
 		} break;
 		}
 	}
+
+	if (tflag && !pflag)
+		errx(1, "-t requires -p");
 
 	*argc -= optind;
 	*argv += optind;
@@ -218,7 +226,10 @@ handle_passthru(struct ctx *ctx, uint8_t const *buffer, size_t const buffer_size
 	switch (avc->operation & 0x7F) {
 	case AVC_PLAY:
 		syslog(LOG_INFO, "Received Play Event");
-		do_play(ctx);
+		if (tflag)
+			do_playpause(ctx);
+		else
+			do_play(ctx);
 		goto ack;
 	case AVC_PAUSE:
 		syslog(LOG_INFO, "Received Pause Event");

@@ -12,8 +12,11 @@ Run make, darnit.
 ## Usage
 
 ```console
-$ ./btavctpd [-d] [-p] -h <bthostname>
+$ ./btavctpd [-d] [-p] [-t] -h <bthostname>
 ```
+
+For a headset with a single play/pause gesture, use `-p -t` to toggle
+playback on either Play or Pause. Leave `-t` off for separate buttons.
 
 Also, there's a manual page that you can read:
 

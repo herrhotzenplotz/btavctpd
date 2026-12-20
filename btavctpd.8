@@ -1,4 +1,4 @@
-.Dd August 16, 2025
+.Dd December 20, 2026
 .Dt BTAVCTPD 8
 .Os
 .Sh NAME
@@ -8,6 +8,7 @@
 .Nm
 .Op Fl d
 .Op Fl p
+.Op Fl t
 .Fl h Ar bthostname
 .Sh DESCRIPTION
 The
@@ -35,6 +36,13 @@ In the latter case the daemon must be launched from within an X11 session.
 Do not daemonise and don't detach from the controlling terminal.
 .It Fl p
 Use libplayerctl to control the local media player.
+.It Fl t , -toggle
+With
+.Fl p ,
+toggle playback for both Play and Pause commands.
+Use this for headsets that alternate commands for a single gesture
+without tracking the player's current state.
+Leave this option off for separate Play and Pause buttons.
 .It Fl h , -hostname Ar bthostname
 Connect to the given Bluetooth address or hostname.
 .El

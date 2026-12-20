@@ -1,4 +1,4 @@
-.Dd August 16, 2025
+.Dd December 20, 2026
 .Dt BTAVCTPD 8
 .Os
 .Sh NAME
@@ -8,6 +8,7 @@
 .Nm
 .Op Fl d
 .Op Fl p
+.Op Fl r
 .Fl h Ar bthostname
 .Sh DESCRIPTION
 The
@@ -35,6 +36,12 @@ In the latter case the daemon must be launched from within an X11 session.
 Do not daemonise and don't detach from the controlling terminal.
 .It Fl p
 Use libplayerctl to control the local media player.
+.It Fl r , -reconnect
+Wait five seconds after a failed connection attempt or a disconnection
+before trying again.
+By default,
+.Nm
+exits when the device disconnects.
 .It Fl h , -hostname Ar bthostname
 Connect to the given Bluetooth address or hostname.
 .El

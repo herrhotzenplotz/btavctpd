@@ -49,7 +49,7 @@ Run in the background and connect to a device called
 listed in
 .Pa /etc/bluetooth/hosts
 using playerctl to control the media players:
-.Bd -literal -width indent
+.Bd -literal -offset indent
 $ btavctpd -p -h headphones
 .Ed
 .Sh DIAGNOSTICS
@@ -59,16 +59,17 @@ flag is set also to stderr.
 Syslog output should end up in
 .Pa /var/log/daemon.log .
 .Sh SEE ALSO
+.Xr playerctl 1 ,
+.Xr xdotool 1 ,
 .Xr hccontrol 8 ,
 .Xr hcsecd 8 ,
-.Xr virtual_oss 1 ,
-.Xr xdotool 1 ,
-.Xr playerctl 1
+.Xr virtual_oss 8
 .Sh AUTHORS
 .An Nico Sonack aka. herrhotzenplotz Aq Mt nsonack@herrhotzenplotz.de
 .Sh BUGS
 The AVCTP protocol implementation is likely buggy and not strictly
-compliant to the Bluetooth SIG spec. In case you hit any weirdnesses
+compliant to the Bluetooth SIG spec.
+In case you hit any weirdnesses
 or detect protocol errors please report them either via E-Mail to me or on
 .Lk https://github.com/herrhotzenplotz/btavctpd "Microsoft© GitHub™" .
 .Pp
@@ -76,7 +77,7 @@ You can use
 .Xr hcidump 1
 from the ports tree to record the transactions with the HCI and
 analyse the traffic in Wireshark:
-.Bd -literal -width indent
+.Bd -literal -offset indent
 # rm -f bork.pcap
 # hcidump -i ubt0hci -w bork.pcap
 # chown user:user bork.pcap

@@ -2,6 +2,7 @@
 
 #include <assert.h>
 #include <err.h>
+#include <errno.h>
 #include <getopt.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -17,9 +18,12 @@
 #include <bluetooth.h>
 #include <sdp.h>
 
+#define RECONNECT_DELAY 5
+
 static bdaddr_t remote = {0};    /* Address of the remote side */
 static int dflag = 0;            /* -d was specified (no daemon) */
 static int pflag = 0;            /* -p was specfied (use playerctl) */
+static int rflag = 0;            /* -r was specified (reconnect) */
 
 static void
 version(void)
@@ -32,7 +36,7 @@ version(void)
 static void
 usage(void)
 {
-	fprintf(stderr, "usage: %s [-d] [-p] -h address\n", getprogname());
+	fprintf(stderr, "usage: %s [-d] [-p] [-r] -h address\n", getprogname());
 	version();
 }
 
@@ -69,11 +73,12 @@ parseflags(int *argc, char ***argv)
 	struct option options[] = {
 		{ "host", required_argument, NULL, 'h' },
 		{ "no-daemon", no_argument, NULL, 'd' },
+		{ "reconnect", no_argument, NULL, 'r' },
 		{ "version", no_argument, NULL, 'v' },
 		{0},
 	};
 
-	while ((ch = getopt_long(*argc, *argv, "+dph:v", options, NULL)) != -1) {
+	while ((ch = getopt_long(*argc, *argv, "+dprh:v", options, NULL)) != -1) {
 		switch (ch) {
 		case 'h': {
 			/* try as raw address first */
@@ -94,6 +99,9 @@ parseflags(int *argc, char ***argv)
 		case 'p': {
 			pflag = 1;
 		} break;
+		case 'r': {
+			rflag = 1;
+		} break;
 		case 'v': {
 			version();
 			exit(0);
@@ -105,8 +113,23 @@ parseflags(int *argc, char ***argv)
 		}
 	}
 
+	if (rflag && bdaddr_any(&remote)) {
+		usage();
+		exit(1);
+	}
+
 	*argc -= optind;
 	*argv += optind;
+}
+
+static void
+send_packet(struct ctx *ctx, void const *buf, size_t len)
+{
+	if (send(ctx->fd, buf, len, MSG_NOSIGNAL) < 0) {
+		if (!rflag)
+			bterr("send");
+		g_main_loop_quit(ctx->main_loop);
+	}
 }
 
 static void
@@ -133,9 +156,7 @@ avrcp_reject(struct ctx *ctx, uint8_t const *buffer,
 	rcp->param_len = htobe16(1);
 	*parm = code;
 
-	size_t rc = send(ctx->fd, buffer, sizeof(buf), 0);
-	if (rc < 0)
-		bterr("send failed");
+	send_packet(ctx, buffer, sizeof(buf));
 }
 
 static void
@@ -158,9 +179,7 @@ reply_passthru(struct ctx *ctx, uint8_t const tid,
         avc->operation = operation;
         avc->data_length = 0;
 
-	size_t rc = send(ctx->fd, buffer, pkt_len, 0);
-	if (rc < 0)
-		bterr("send failed");
+	send_packet(ctx, buffer, pkt_len);
 }
 
 static void
@@ -281,9 +300,7 @@ bt_send_avrcp_change_event(struct ctx *ctx, uint8_t tid, uint8_t event_id,
 	evt->event_id = event_id;
 	evt->params[0] = status;
 
-	size_t rc = send(ctx->fd, buffer, packet_len, 0);
-	if (rc < 0)
-		bterr("send failed");
+	send_packet(ctx, buffer, packet_len);
 }
 
 void
@@ -317,9 +334,7 @@ bt_send_avrcp_interim(struct ctx *ctx, uint8_t tid, uint8_t event_id,
 	evt->event_id = event_id;
 	evt->params[0] = status;
 
-	size_t rc = send(ctx->fd, buffer, packet_len, 0);
-	if (rc < 0)
-		bterr("send failed");
+	send_packet(ctx, buffer, packet_len);
 }
 
 static void
@@ -443,9 +458,7 @@ register_notifications(struct ctx *ctx, uint8_t const evt_id)
 
 	rep->evt_id = evt_id;
 
-	ssize_t n = send(ctx->fd, buffer, packet_len, 0);
-	if (n < 0)
-		bterr("send");
+	send_packet(ctx, buffer, packet_len);
 }
 
 static void
@@ -529,16 +542,23 @@ handle_event(GIOChannel *chan, GIOCondition cond, gpointer data)
 	uint8_t buffer[128];
 	struct ctx *ctx = (struct ctx *)data;
 
-	/* check for hangup */
-	if (cond & G_IO_HUP) {
+	/* The loop owns the watch and removes it when this session ends. */
+	if (cond & (G_IO_HUP | G_IO_ERR | G_IO_NVAL)) {
 		btwarnx("socket hung up");
-		return FALSE;
+		g_main_loop_quit(ctx->main_loop);
+		return G_SOURCE_CONTINUE;
 	}
 
 	/* otherwise read the message and handle it */
 	ssize_t msgsize = recv(ctx->fd, buffer, sizeof(buffer), 0);
-	if (msgsize < 0)
-		bterr("could not receive message");
+	if (msgsize < 0 && (errno == EINTR || errno == EAGAIN))
+		return G_SOURCE_CONTINUE;
+	if (msgsize <= 0) {
+		if (msgsize < 0 && !rflag)
+			bterr("could not receive message");
+		g_main_loop_quit(ctx->main_loop);
+		return G_SOURCE_CONTINUE;
+	}
 
 	struct avctp_header *avctphdr = (struct avctp_header *)buffer;
 	if (avctp_is_command(avctphdr))
@@ -552,7 +572,7 @@ handle_event(GIOChannel *chan, GIOCondition cond, gpointer data)
 
 }
 
-static int
+static ssize_t
 query_capabilities(struct ctx *ctx)
 {
 	uint8_t buffer[64] = {0};
@@ -577,31 +597,27 @@ query_capabilities(struct ctx *ctx)
 
 	*caps = 0x03; /* events supported */
 
-	ssize_t n = send(ctx->fd, buffer, packet_len, 0);
-	if (n < 0)
-		bterr("send");
-
-	return 0;
+	return send(ctx->fd, buffer, packet_len, MSG_NOSIGNAL);
 }
 
 static void
-setup_glib_loop(struct ctx *ctx)
+watch_peer(struct ctx *ctx)
 {
-	GMainContext *gctx = g_main_context_default();
 	GIOChannel *iochan = NULL;
-
-	ctx->main_loop = g_main_loop_new(gctx, FALSE);
 
 	iochan = g_io_channel_unix_new(ctx->fd);
 	g_io_channel_set_encoding(iochan, NULL, NULL);
 	g_io_channel_set_buffered(iochan, FALSE);
 
-	g_io_add_watch(iochan, G_IO_IN|G_IO_HUP, handle_event, ctx);
+	ctx->watch = g_io_add_watch(iochan, G_IO_IN | G_IO_HUP | G_IO_ERR |
+	                            G_IO_NVAL, handle_event, ctx);
+	g_io_channel_unref(iochan);
 }
 
-static void
-loop(struct ctx *ctx)
+static gboolean
+connect_peer(gpointer data)
 {
+	struct ctx *ctx = data;
 	struct sockaddr_l2cap sa = {0}, lsa = {0};
 
 	ctx->fd = socket(PF_BLUETOOTH, SOCK_SEQPACKET, BLUETOOTH_PROTO_L2CAP);
@@ -619,13 +635,40 @@ loop(struct ctx *ctx)
 	sa.l2cap_psm = SDP_UUID_PROTOCOL_AVCTP;
 	bdaddr_copy(&sa.l2cap_bdaddr, &remote);
 
-	if (connect(ctx->fd, (struct sockaddr *)&sa, sizeof(sa)) < 0)
-		bterr("could not connect to AVCTP service");
+	if (connect(ctx->fd, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
+	    query_capabilities(ctx) < 0) {
+		if (!rflag)
+			bterr("could not establish AVCTP session");
+		close(ctx->fd);
+		ctx->fd = -1;
+		g_timeout_add_seconds(RECONNECT_DELAY, connect_peer, ctx);
+	} else {
+		watch_peer(ctx);
+	}
 
-	setup_glib_loop(ctx);
+	return G_SOURCE_REMOVE;
+}
 
-	query_capabilities(ctx);
-	g_main_loop_run(ctx->main_loop);
+static void
+loop(struct ctx *ctx)
+{
+	ctx->main_loop = g_main_loop_new(NULL, FALSE);
+	connect_peer(ctx);
+
+	for (;;) {
+		g_main_loop_run(ctx->main_loop);
+		g_source_remove(ctx->watch);
+		close(ctx->fd);
+		if (!rflag)
+			break;
+
+		/* Notification registrations belong to the old connection. */
+		ctx->fd = -1;
+		ctx->event_mask = 0;
+		ctx->status_tid = 0;
+		g_timeout_add_seconds(RECONNECT_DELAY, connect_peer, ctx);
+	}
+	g_main_loop_unref(ctx->main_loop);
 }
 
 int

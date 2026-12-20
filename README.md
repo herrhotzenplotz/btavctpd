@@ -12,8 +12,10 @@ Run make, darnit.
 ## Usage
 
 ```console
-$ ./btavctpd [-d] [-p] -h <bthostname>
+$ ./btavctpd [-d] [-p] [-r] -h <bthostname>
 ```
+
+Use `-r` to retry the connection when the headset is initially off or disconnects.
 
 Also, there's a manual page that you can read:
 

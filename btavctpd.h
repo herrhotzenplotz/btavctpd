@@ -13,6 +13,7 @@ struct ctx {
 	uint8_t status_tid; /* status event transaction id */
 
 	GMainLoop *main_loop;
+	guint watch;
 	PlayerctlPlayerManager *player_manager;
 	PlayerctlPlayer *current_player;
 };
